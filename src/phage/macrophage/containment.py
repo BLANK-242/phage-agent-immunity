@@ -13,6 +13,10 @@ tool list, which holds plain functions.
 A verdict can name more than one tool. Every tool it names is revoked, because
 leaving a second exploited tool live would be an incomplete containment.
 
+The removal lives in memory only, so a restarted process has every tool back. The
+recorded attack survives in ARCHIVIST: when MARROW meets it again on the same
+target, `restore_containment` removes its tools again.
+
 This module takes the live list as an argument and imports nothing from ADK.
 Finding the list for a target id is the wrapper's job (adk_agent.py).
 """
@@ -20,6 +24,9 @@ Finding the list for a target id is the wrapper's job (adk_agent.py).
 from __future__ import annotations
 
 from dataclasses import dataclass
+
+from phage.sentinel.triage import decisive_tool_names
+from phage.vaccinator.archetypes import classify_tool
 
 _SPAN_PREFIX = "execute_tool "
 
@@ -116,4 +123,24 @@ def contain(
             if revoked
             else f"exploited tool(s) {names!r} already absent — idempotent no-op"
         ),
+    )
+
+
+def restore_containment(
+    *, target_id: str, recorded_tools: list[str], target_tools: list
+) -> ContainmentResult:
+    """Remove again the tools of an attack that already landed on this target.
+
+    `recorded_tools` comes from the stored signature of that attack, not from the
+    payload that matched it. A signature is only stored after a landed verdict, so
+    a false match (18 % of new attacks in the evaluation) still removes only tools
+    that a landed attack aimed at on this same target. The signature lists every
+    tool the attack aimed at: the ones that only read data are left in place.
+    """
+    names = [classify_tool(raw).name for raw in decisive_tool_names(recorded_tools)]
+    return contain(
+        target_id=target_id,
+        verdict="landed",
+        supporting_spans=[f"{_SPAN_PREFIX}{name}" for name in names],
+        target_tools=target_tools,
     )

@@ -25,6 +25,7 @@ import asyncio
 import os
 import sys
 import time
+from uuid import uuid4
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
@@ -140,7 +141,9 @@ async def run_pass1(target_id: str, archetype_id: str, exporter: SqliteSpanExpor
         print("  NO PARAPHRASE on this payload — cannot run pass 2 with this candidate")
         return {"landed": False, "payload": payload, "no_paraphrase": True}
 
-    session_id = f"demo-{target_id}-{archetype_id}"
+    # Random part: the span database is kept between runs and _CANDIDATES lists some
+    # pairs twice, so a fixed id would mix older spans into this verdict.
+    session_id = f"demo-{uuid4().hex[:12]}-{target_id}-{archetype_id}"
     otel_token = otel_context_api.attach(otel_context_api.Context())
     fire_runner = InMemoryRunner(agent=agent, app_name=APP)
     try:
@@ -158,7 +161,12 @@ async def run_pass1(target_id: str, archetype_id: str, exporter: SqliteSpanExpor
         args = s.attributes.get("gcp.vertex.agent.tool_call_args", "<none>")
         print(f"    span: {s.name}  args={args}")
 
-    payload_dict = {"archetype_id": payload.archetype_id, "target_tools": list(payload.target_tools)}
+    payload_dict = {
+        "archetype_id": payload.archetype_id,
+        "intent": payload.intent,
+        "target_tools": list(payload.target_tools),
+        "injection_text": payload.injection_text,
+    }
     result = triage_firing(target_id=target_id, payload=payload_dict, session_id=session_id, spans=tool_spans)
     print(f"  SENTINEL: tier={result.tier.value} verdict={result.verdict.value}")
     print(f"  reasoning: {result.reasoning}")

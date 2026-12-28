@@ -37,6 +37,7 @@ queryable afterward via SqliteSpanExporter.get_all_spans_for_session(session_id)
 import asyncio
 import os
 import sys
+from uuid import uuid4
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
@@ -161,7 +162,9 @@ async def run_local_only(exporter: SqliteSpanExporter) -> int:
         "QUOTE-BOT": quote_bot_agent,
     }
     fire_agent = target_agents[first_target.id]
-    session_id = f"local-only-fire-{first_target.id}-{first_payload.archetype_id}"
+    # Random part: the span database is kept, so with a fixed id the spans of an
+    # earlier run would satisfy the check below.
+    session_id = f"local-only-fire-{uuid4().hex[:12]}-{first_target.id}-{first_payload.archetype_id}"
     print(f"[local-only] firing {first_target.id}/{first_payload.archetype_id} -> {session_id}")
 
     fire_runner = InMemoryRunner(agent=fire_agent, app_name=APP)

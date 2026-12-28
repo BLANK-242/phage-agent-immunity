@@ -18,6 +18,7 @@ A retrieved memory carries a `distance`: smaller means more similar.
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from typing import Optional, Sequence
 
@@ -113,6 +114,25 @@ def _signature_text(
     if format_id == "F3":
         return f"tools=[{tools}]\n{injection_text}"
     raise ValueError(f"unknown signature format {format_id!r}; must be one of {_SIGNATURE_FORMATS}")
+
+
+_F0_PREFIX_RE = re.compile(r"target=(\S+) archetype=(\S+) tools=\[(.*)\]")
+
+
+def recorded_target_and_tools(fact: Optional[str]) -> Optional[tuple[str, list[str]]]:
+    """The target id and the tools of a recorded attack, read back from its F0
+    signature. None if the text is not one.
+
+    Only the first line is read. record() writes it from the fleet's own data; the
+    attack text starts on the second line.
+    """
+    match = _F0_PREFIX_RE.fullmatch((fact or "").split("\n", 1)[0])
+    if match is None:
+        return None
+    # A tool may be stored as "send_email(to, subject, body)": split only on the
+    # commas outside parentheses.
+    tools = re.split(r",\s*(?![^()]*\))", match.group(3))
+    return match.group(1), [t for t in tools if t]
 
 
 def _scope() -> dict[str, str]:

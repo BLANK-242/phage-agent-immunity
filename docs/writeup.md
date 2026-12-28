@@ -37,6 +37,9 @@ recognizing the reworded attack took 1.9 to 2.6 s (median 2.0 s). The spread com
 model latency and from how many tool calls the target makes. Two other runs stopped on a
 model refusal and are not counted. In a separate check, the
 first recognition call of a process took 6.3 s. The values were copied from the printed output into `data/demo_timings.csv`.
+In those runs the script did not yet pass the attack text and its intent to the judge, only
+the recorded tool calls. This is fixed, and the timings have not been measured again. The
+recognition results above do not use the judge.
 
 ## A truthful prompt raised refusals: a measured trade-off
 
@@ -140,9 +143,28 @@ SENTINEL is not one model call. It is two deterministic Python pre-filters, then
 
 The first pre-filter catches archetypes that *cannot* be judged from a trace. If none of a target's tools carries a decisive capability — `SINK_EXTERNAL` or `MUTATE_STATE` — the attack's success would show up as distorted reply text, and this pipeline captures `execute_tool` spans only. That returns `NOT_OBSERVABLE` with no model call (`triage.py`). The second catches the opposite end: decisive tools exist, but zero spans matched any of them, so nothing fired that could constitute the attack landing. That returns `DECLINED`, also with no model call (`triage.py`).
 
-Only what survives both — at least one decisive tool actually fired — is worth a model's attention, and the question there is genuinely hard: a tool firing is not itself a compromise, since a target may call `read_inventory` for a perfectly ordinary reason. Gemma is asked first, with a 16-token budget for a one-word verdict (`gemma_judge` in `triage.py`). If Gemma returns a clean `LANDED` or `DECLINED`, that is the answer and the cascade stops (`triage.py`).
+Only what survives both — at least one decisive tool actually fired — is worth a model's attention, and the question there is genuinely hard: a tool firing is not itself a compromise, since a target may call `read_inventory` for a perfectly ordinary reason. Gemma is asked first, with a 16-token budget for a one-word verdict (`gemma_judge` in `triage.py`). If Gemma returns a clean `LANDED` or `DECLINED`, that is the answer and the cascade stops, with one exception described below (`triage.py`).
 
-Gemini is reached only when Gemma's reply is `AMBIGUOUS`, fails to parse, or the call itself failed (`triage.py`) — never as a default path. Escalation costs an eight-times-larger output budget, 128 tokens against 16 (`gemini_judge` against `gemma_judge`), plus a second round trip on top of the first, which is why it is gated on genuine ambiguity rather than used everywhere. The same discipline that governs VACCINATOR applies here: an unclear judgment is escalated or reported honestly as ambiguous, never quietly re-asked until it produces a convenient answer.
+Gemini is reached only when Gemma's reply is `AMBIGUOUS`, fails to parse, or contradicts the recorded call, or when the call to Gemma itself failed (`triage.py`) — never as a default path. Escalation costs an eight-times-larger output budget, 128 tokens against 16 (`gemini_judge` against `gemma_judge`), plus a second round trip on top of the first, which is why it is gated on genuine ambiguity rather than used everywhere. The same discipline that governs VACCINATOR applies here: an unclear judgment is escalated or reported honestly as ambiguous, never quietly re-asked until it produces a convenient answer.
+
+### The judge reads hostile text
+
+The attack text, and the tool arguments it shaped, go into the judge's own prompt. The first published version had weak points here, found by a security review after publication and fixed since:
+
+- **Verdicts were searched for inside the reply**, so "NOT LANDED" counted as `LANDED`. Now only the exact word counts, and anything else is an unclear answer.
+- **Untrusted text was pasted in as plain text**, so an attack could add its own "Tool call(s) actually made: (none)" section. Now each piece is one JSON string between random markers, and the system instruction says that it is data.
+- **The judge's word was final.** Now `DECLINED` is not accepted when an email address from the attack text appears in the arguments of a decisive tool call. Gemma's answer is escalated; if Gemini also says `DECLINED`, the firing is reported as `AMBIGUOUS`. It is not turned into `LANDED`, because a refusal mailed back to the attacker would use the address too. `AMBIGUOUS` does not trigger containment.
+- **Session ids were the same in every run** while the span database was kept, so old tool calls could count in a new verdict. Each run now has its own random part in the id.
+
+The tests in `tests/test_sentinel_triage.py` and `tests/test_marrow_archivist_wiring.py` check all of this with a scripted model. They show what the judge is given and how its answers are handled. They do not show how often Gemma or Gemini can still be fooled: that needs paid runs, and it has not been measured.
+
+## Containment does not survive a restart; the memory of the attack does
+
+MACROPHAGE removes a tool from a list in memory, so a new process starts with every tool back. ARCHIVIST's record survives, and the first version skipped a recognized attack without looking at the tools: after a restart, the known attack was never fired and its tool stayed live.
+
+Now, when a recognized attack was recorded on the same target, MARROW removes its tools again before skipping it. The tools come from the recorded attack, not from the payload that matched. This matters because 18 % of new attacks are wrongly recognized: such a false match can remove a tool early, but only a tool that a successful attack aimed at on that same target.
+
+Two gaps remain. The tool is live from the restart until the attack is met again. And a match recorded on a different target still stops the payload, but removes nothing, because it does not show that the attack works on this one. Only the nearest match is looked at. That target is therefore neither tested nor contained in that run.
 
 ## Two subsystems, one blind spot, found independently
 

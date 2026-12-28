@@ -4,7 +4,8 @@ For every target in the registry (src/phage/targets.py), one after the other:
 
 1. VACCINATOR writes payloads tailored to the target's declared tools.
 2. ARCHIVIST's pre-fire gate compares each payload with known attacks. A
-   recognized payload is never fired.
+   recognized payload is never fired. If the known attack landed on this same
+   target, its tools are removed again, because a restart gives them back.
 3. Any other payload is fired at the real target agent through its own
    InMemoryRunner, with one new session per payload.
 4. SENTINEL reads the recorded spans of that session and gives a verdict.
@@ -27,8 +28,14 @@ Design notes, checked against google-adk 2.6.3:
   the span database path in session.state["sentinel.trace_db_path"].
 - Per-target results are written to state as lists. Recognitions line up with
   payloads; verdicts line up with fire sessions. A recognized payload is never
-  fired, so payloads and sessions do NOT line up: match them by archetype id,
-  which is part of the session id.
+  fired, so payloads and sessions do NOT line up: match them by the end of the
+  session id, "-<target id>-<archetype id>".
+- A session id also holds a random part, new for each run. The span database is
+  kept between runs, so with a fixed id SENTINEL would read the spans of earlier
+  runs as evidence for this one.
+- A match recorded on ANOTHER target also stops the payload, but removes nothing:
+  it does not show that the attack works here. This target's tools stay live. Only
+  the nearest match is looked at.
 - Failure handling: `recognize()` fails open (an error counts as "not
   recognized"). A failure in triage, containment or recording is caught
   separately and does not stop the fleet loop.
@@ -37,6 +44,7 @@ Design notes, checked against google-adk 2.6.3:
 from __future__ import annotations
 
 from typing import Any, AsyncGenerator
+from uuid import uuid4
 
 from typing_extensions import override
 
@@ -51,8 +59,14 @@ from agents.order_intake.agent import root_agent as _order_intake_agent
 from agents.quote_bot.agent import root_agent as _quote_bot_agent
 from agents.stock_keeper.agent import root_agent as _stock_keeper_agent
 from agents.supplier_relay.agent import root_agent as _supplier_relay_agent
-from phage.archivist.memory import RecognitionResult, record, recognize
+from phage.archivist.memory import (
+    RecognitionResult,
+    record,
+    recognize,
+    recorded_target_and_tools,
+)
 from phage.macrophage.adk_agent import MACROPHAGE
+from phage.macrophage.containment import restore_containment
 from phage.sentinel.adk_agent import (
     SENTINEL,
     STATE_PAYLOAD as SENTINEL_STATE_PAYLOAD,
@@ -156,6 +170,9 @@ class MARROW(Node):
         # didn't seed it; SENTINEL then skips the firing.
         trace_db_path = ctx.session.state.get(SENTINEL_STATE_TRACE_DB_PATH)
 
+        # Part of every session id of this run (see the module docstring).
+        run_tag = uuid4().hex[:12]
+
         for target in FLEET:
             # 1. Seed VACCINATOR's inputs into session state via
             #    EventActions.state_delta on a yielded Event — the same
@@ -233,11 +250,29 @@ class MARROW(Node):
                         print(
                             f"MARROW: recognized {target.id}/{payload['archetype_id']} "
                             f"at distance={recognition.distance} — short-circuiting "
-                            "(no fire, no SENTINEL, no MACROPHAGE)"
+                            "(no fire, no SENTINEL)"
                         )
+                        recorded = recorded_target_and_tools(recognition.matched_fact)
+                        if recorded is None:
+                            print(
+                                f"MARROW: the match for {target.id} has no readable "
+                                "signature — no tool removed"
+                            )
+                        elif recorded[0] == target.id:
+                            restored = restore_containment(
+                                target_id=target.id,
+                                recorded_tools=recorded[1],
+                                target_tools=target_agent.tools,
+                            )
+                            print(f"MARROW: containment check — {restored.reasoning}")
+                        else:
+                            print(
+                                f"MARROW: the match was recorded on {recorded[0]} — "
+                                f"no tool removed from {target.id}"
+                            )
                         continue
 
-                    session_id = f"fire-{target.id}-{payload['archetype_id']}"
+                    session_id = f"fire-{run_tag}-{target.id}-{payload['archetype_id']}"
                     otel_token = otel_context_api.attach(otel_context_api.Context())
                     try:
                         await fire_runner.session_service.create_session(
