@@ -1,0 +1,32 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+*.json
+!package.json
+.DS_Store
+# Evaluation artifacts backing the reported figures — these must ship so a
+# fresh clone can verify AUC/TPR/FPR and the tuned threshold. The blanket
+# *.json above was aimed at local state, not committed evidence.
+!data/*.json
+# Python build / tooling artifacts (uv.lock IS committed — do not ignore it)
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Live demo render — regenerable and engine-dependent (goes stale). The demo is
+# meant to be RUN. (One-time probe/matrix diagnostic evidence stays tracked.)
+scripts/vaccinate_demo_output.txt
+
+# Editor and assistant local state
+.claude/
+
+phage_traces*.db
+# The dashboard's trace fixture is committed, although the rule above matches its
+# name, so that a fresh clone has traces to show.
+!dashboard/data/phage_traces_demo.db
+.env.*
+!.env.example
