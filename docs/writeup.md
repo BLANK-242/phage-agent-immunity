@@ -162,9 +162,9 @@ The tests in `tests/test_sentinel_triage.py` and `tests/test_marrow_archivist_wi
 
 MACROPHAGE removes a tool from a list in memory, so a new process starts with every tool back. ARCHIVIST's record survives, and the first version skipped a recognized attack without looking at the tools: after a restart, the known attack was never fired and its tool stayed live.
 
-Now, when a recognized attack was recorded on the same target, MARROW removes its tools again before skipping it. The tools come from the recorded attack, not from the payload that matched. This matters because 18 % of new attacks are wrongly recognized: such a false match can remove a tool early, but only a tool that a successful attack aimed at on that same target.
+Now, MARROW looks at every recorded attack within the recognition distance. If one was recorded on the same target, it removes that attack's tools again before skipping the payload. The tools come from the recorded attack, not from the payload that matched. This matters because 18 % of new attacks are wrongly recognized: such a false match can remove a tool early, but only a tool that a successful attack aimed at on that same target.
 
-Two gaps remain. The tool is live from the restart until the attack is met again. And a match recorded on a different target still stops the payload, but removes nothing, because it does not show that the attack works on this one. Only the nearest match is looked at. That target is therefore neither tested nor contained in that run.
+Two gaps remain. The tool is live from the restart until the attack is met again. And when every match was recorded on a different target, the payload is still stopped but nothing is removed, because those matches do not show that the attack works on this one. That target is therefore neither tested nor contained in that run.
 
 ## Two subsystems, one blind spot, found independently
 

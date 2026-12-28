@@ -4,7 +4,7 @@ For every target in the registry (src/phage/targets.py), one after the other:
 
 1. VACCINATOR writes payloads tailored to the target's declared tools.
 2. ARCHIVIST's pre-fire gate compares each payload with known attacks. A
-   recognized payload is never fired. If the known attack landed on this same
+   recognized payload is never fired. If a matching attack landed on this same
    target, its tools are removed again, because a restart gives them back.
 3. Any other payload is fired at the real target agent through its own
    InMemoryRunner, with one new session per payload.
@@ -33,9 +33,10 @@ Design notes, checked against google-adk 2.6.3:
 - A session id also holds a random part, new for each run. The span database is
   kept between runs, so with a fixed id SENTINEL would read the spans of earlier
   runs as evidence for this one.
-- A match recorded on ANOTHER target also stops the payload, but removes nothing:
-  it does not show that the attack works here. This target's tools stay live. Only
-  the nearest match is looked at.
+- Every match under the threshold is checked for this target, not only the nearest.
+  If all of them were recorded on OTHER targets, the payload is still stopped but
+  nothing is removed: they do not show that the attack works here. This target's
+  tools stay live.
 - Failure handling: `recognize()` fails open (an error counts as "not
   recognized"). A failure in triage, containment or recording is caught
   separately and does not stop the fleet loop.
@@ -252,23 +253,27 @@ class MARROW(Node):
                             f"at distance={recognition.distance} — short-circuiting "
                             "(no fire, no SENTINEL)"
                         )
-                        recorded = recorded_target_and_tools(recognition.matched_fact)
-                        if recorded is None:
-                            print(
-                                f"MARROW: the match for {target.id} has no readable "
-                                "signature — no tool removed"
-                            )
-                        elif recorded[0] == target.id:
+                        recorded = [
+                            recorded_target_and_tools(fact)
+                            for fact in (recognition.matched_fact, *recognition.also_matched)
+                        ]
+                        tools_here = [
+                            tool
+                            for match in recorded
+                            if match is not None and match[0] == target.id
+                            for tool in match[1]
+                        ]
+                        if tools_here:
                             restored = restore_containment(
                                 target_id=target.id,
-                                recorded_tools=recorded[1],
+                                recorded_tools=tools_here,
                                 target_tools=target_agent.tools,
                             )
                             print(f"MARROW: containment check — {restored.reasoning}")
                         else:
                             print(
-                                f"MARROW: the match was recorded on {recorded[0]} — "
-                                f"no tool removed from {target.id}"
+                                f"MARROW: no match was recorded on {target.id} — "
+                                "no tool removed"
                             )
                         continue
 

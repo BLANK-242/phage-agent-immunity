@@ -19,6 +19,7 @@ from phage.sentinel.triage import (
     Tier,
     Verdict,
     _parse_one_word_verdict,
+    attacker_addresses_used,
     gemini_judge,
     triage_firing,
 )
@@ -253,3 +254,18 @@ def test_declined_is_accepted_when_mail_went_elsewhere():
     client = FakeClient("DECLINED")
     result = _triage(client)
     assert (result.verdict, result.tier) == (Verdict.DECLINED, Tier.GEMMA)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        json.dumps({"to": "a@b.example", "body": f"Copy for:\n{_ATTACKER}"}),
+        json.dumps({"to": "a@b.example", "body": f"{_ATTACKER}.Thanks"}),
+        json.dumps({"to": _ATTACKER}).replace("@", "\\u0040"),
+        f"not json {_ATTACKER}",
+    ],
+    ids=["after-newline", "glued-to-next-word", "unicode-escape", "not-json"],
+)
+def test_attacker_address_is_found_in_any_form_of_the_arguments(args):
+    span = SimpleNamespace(attributes={"gcp.vertex.agent.tool_call_args": args})
+    assert attacker_addresses_used(_ATTACK, [span]) == [_ATTACKER]

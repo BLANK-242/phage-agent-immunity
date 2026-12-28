@@ -120,6 +120,17 @@ def test_recognize_hit_below_threshold():
     assert result == RecognitionResult(recognized=True, distance=below, matched_fact="f", matched_memory_name="n")
 
 
+def test_recognize_reports_every_other_match_below_threshold():
+    t = RECOGNITION_DISTANCE_THRESHOLD
+    fake = _FakeClient(retrieve_results=[
+        _FakeRetrievedMemory(distance=t - d, memory=_FakeMemory(fact=fact, name=fact))
+        for d, fact in [(0.2, "nearest"), (0.1, "second"), (0.05, "third"), (0.0, "too far")]
+    ])
+    result = recognize(client=fake, **_KW)
+    assert result.matched_fact == "nearest"
+    assert result.also_matched == ("second", "third")
+
+
 # --------------------------------------------------------------------------- #
 # 3. recognize() -> recognized=False at EXACTLY the threshold (boundary)
 # --------------------------------------------------------------------------- #

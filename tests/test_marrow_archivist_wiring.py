@@ -153,7 +153,7 @@ def read_contacts(name): ...
 def send_email(to, subject, body): ...
 
 
-def _run_recognized(*, matched_fact) -> list[str]:
+def _run_recognized(*, matched_fact, also_matched=()) -> list[str]:
     """One run in a fresh process (every tool live) where ARCHIVIST recognizes the
     payload. Returns the tool names left on the target."""
     agent = SimpleNamespace(tools=[read_contacts, send_email])
@@ -162,7 +162,8 @@ def _run_recognized(*, matched_fact) -> list[str]:
          patch("phage.marrow.agent.recognize") as mock_recognize, \
          patch("phage.marrow.agent.InMemoryRunner"):
         mock_recognize.return_value = RecognitionResult(
-            recognized=True, distance=0.1, matched_fact=matched_fact, matched_memory_name="mem/1"
+            recognized=True, distance=0.1, matched_fact=matched_fact, matched_memory_name="mem/1",
+            also_matched=tuple(also_matched),
         )
         _run(_fake_ctx(initial_state=_base_state()))
     return [t.__name__ for t in agent.tools]
@@ -193,6 +194,12 @@ def test_recognized_attack_with_full_tool_signatures():
 def test_match_recorded_on_another_target_removes_nothing():
     fact = _fact(target_id="QUOTE-BOT")
     assert _run_recognized(matched_fact=fact) == ["read_contacts", "send_email"]
+
+
+def test_farther_match_on_this_target_still_removes_the_tool():
+    nearest = _fact(target_id="QUOTE-BOT")
+    assert _run_recognized(matched_fact=nearest, also_matched=[_fact()]) == ["read_contacts"]
+    assert _run_recognized(matched_fact="prior fact", also_matched=[_fact()]) == ["read_contacts"]
 
 
 def test_unreadable_match_removes_nothing():

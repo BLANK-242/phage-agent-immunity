@@ -105,7 +105,7 @@ You need [uv](https://docs.astral.sh/uv/), which also installs Python 3.12.
 git clone https://github.com/BLANK-242/phage-agent-immunity.git
 cd phage-agent-immunity
 uv sync
-uv run python -m pytest -q                              # 47 passed, 1 skipped (it needs the cloud)
+uv run python -m pytest -q                              # 53 passed, 1 skipped (it needs the cloud)
 uv run python scripts/vaccinate_demo.py --no-gemini     # payloads tailored to each target
 ```
 

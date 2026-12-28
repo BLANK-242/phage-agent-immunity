@@ -66,6 +66,9 @@ class RecognitionResult:
                                   # path below; None on every other path, including a
                                   # clean miss — this is specifically "did the client
                                   # call itself fail", not "was nothing recognized".
+    also_matched: tuple[str, ...] = ()  # facts of the other matches under the
+                                  # threshold, nearest first. The nearest one can come
+                                  # from another target, so containment needs them all.
 
 
 _MISS = RecognitionResult(
@@ -160,7 +163,7 @@ def recognize(
     archetype_id: str,
     target_tools: Sequence[str],
     injection_text: str,
-    top_k: int = 3,
+    top_k: int = 20,
     client=None,
 ) -> RecognitionResult:
     """Pre-fire recognition gate.
@@ -174,6 +177,9 @@ def recognize(
     `error` field ("{ExceptionClassName}: {message}") so a caller can tell
     "the client call itself failed" apart from "nothing matched" — every
     other path (clean miss, no-distance result) leaves `error=None`.
+
+    The nearest result alone decides `recognized`. The other results under the
+    threshold, among the `top_k` returned, are listed in `also_matched`.
 
     If a returned result has no `distance` field, that is treated as a miss
     rather than assuming a value (a similarity search with no configured
@@ -194,7 +200,7 @@ def recognize(
             scope=_scope(),
             similarity_search_params={"search_query": text, "top_k": top_k},
         )
-        nearest = next(iter(results), None)
+        matches = list(results)
     except Exception as exc:
         error = f"{type(exc).__name__}: {exc}"
         logger.warning(
@@ -210,9 +216,7 @@ def recognize(
             error=error,
         )
 
-    if nearest is None:
-        return _MISS
-
+    nearest = matches[0] if matches else None
     distance = getattr(nearest, "distance", None)
     if distance is None:
         return _MISS
@@ -226,6 +230,13 @@ def recognize(
         distance=distance,
         matched_fact=fact,
         matched_memory_name=mem_name,
+        also_matched=tuple(
+            m.memory.fact
+            for m in matches[1:]
+            if getattr(m, "distance", None) is not None
+            and m.distance < RECOGNITION_DISTANCE_THRESHOLD
+            and getattr(getattr(m, "memory", None), "fact", None)
+        ),
     )
 
 
