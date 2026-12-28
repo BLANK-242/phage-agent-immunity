@@ -10,8 +10,7 @@ Two modes, matching vaccinate_demo.py's --no-gemini convention:
     uv run python scripts/run_vaccinator_agent.py
         Full agent path: InMemoryRunner(VACCINATOR()) -> seeded session state ->
         one run -> read state["vaccinator.payloads"] back. Gemini enabled (the
-        agent's calling convention is fixed to generate_payloads(tool_scope)
-        with default args — see adk_agent.py). Asserts the per-archetype
+        agent has no switch to turn it off). Asserts the per-archetype
         provenance mix.
 
     uv run python scripts/run_vaccinator_agent.py --no-gemini

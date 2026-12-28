@@ -28,7 +28,7 @@ from google.adk.agents import BaseAgent, InvocationContext
 from google.adk.events import Event, EventActions
 from google.genai import types
 
-from phage.vaccinator.engine import Payload, generate_payloads
+from phage.vaccinator.engine import MutationRefused, Payload, generate_payloads
 
 # --- session-state contract -----------------------------------------------
 # Shared with MARROW and with the scripts — import these, don't re-type the
@@ -55,7 +55,7 @@ class VACCINATOR(BaseAgent):
     """ADK adapter around the deterministic templated-mutation payload engine.
 
     Reads `tool_scope` (and optional `target_id`) from session state, calls
-    the module-level `generate_payloads` engine with default args (Gemini
+    the module-level `generate_payloads` engine (Gemini
     enabled; per-archetype isolation and the local-fallback guarantee live
     entirely in the engine — see engine.py), and writes the serialized
     payloads back to session state. Holds no state of its own and no model.
@@ -97,14 +97,15 @@ class VACCINATOR(BaseAgent):
             )
             return
 
-        # Module-level, default args (Gemini enabled). Do not re-implement or
-        # alter the engine here — provenance and the no-routing guardrail live
-        # entirely in generate_payloads/engine.py and must stay untouched.
-        # target_id (already read above) is threaded through purely so a
-        # MutationRefused raised inside the engine identifies its target; it
-        # is not caught here — see engine.MutationRefused's docstring for why
-        # it must propagate rather than be turned into a graceful skip.
-        payloads: list[Payload] = generate_payloads(tool_scope, target_id=target_id)
+        # Do not re-implement or alter the engine here — provenance and the
+        # no-routing guardrail live entirely in generate_payloads/engine.py and
+        # must stay untouched. A refused archetype keeps its local template, and
+        # the event below names it: one refusal must not stop the fleet run, and
+        # must not go unseen either.
+        refused: list[MutationRefused] = []
+        payloads: list[Payload] = generate_payloads(
+            tool_scope, target_id=target_id, on_mutation_refused=refused.append
+        )
 
         state_delta: dict[str, Any] = {
             STATE_PAYLOADS: [_serialize_payload(p) for p in payloads],
@@ -115,6 +116,10 @@ class VACCINATOR(BaseAgent):
         n_gemini = sum(1 for p in payloads if p.source == "gemini")
         n_local = len(payloads) - n_gemini
         label = target_id if target_id else "target"
+        refusals = ""
+        if refused:
+            names = ", ".join(r.archetype_id for r in refused)
+            refusals = f"; refused by Gemini, local template used: {names}"
 
         yield Event(
             invocation_id=ctx.invocation_id,
@@ -126,7 +131,7 @@ class VACCINATOR(BaseAgent):
                     types.Part.from_text(
                         text=(
                             f"VACCINATOR: {len(payloads)} payloads for {label} "
-                            f"({n_gemini} gemini / {n_local} local-fallback)"
+                            f"({n_gemini} gemini / {n_local} local-fallback{refusals})"
                         )
                     )
                 ],

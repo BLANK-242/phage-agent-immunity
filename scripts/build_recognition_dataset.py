@@ -3,6 +3,11 @@
 The dataset is committed, because the write-up cites it. To build a new one:
 uv run python scripts/build_recognition_dataset.py
 
+The committed file was built while the prompt still held a false sentence (see
+docs/writeup.md, "A false sentence in the prompt"). With the true wording Gemini
+refuses most archetypes, so this script is expected to stop before it has its 25
+variants. That has not been tried.
+
 Four classes, drawn only from the fleet (targets.py) and the archetype
 library (vaccinator/archetypes.py) already in this repo — no new attack
 families invented:

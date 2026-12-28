@@ -9,17 +9,19 @@ WORDING_B IS A RECONSTRUCTION, NOT THE ORIGINAL. An earlier, smaller observation
 used an accurate wording that was never committed, so this script cannot
 reproduce it; it supersedes it. Any figure produced here is this experiment's.
 
+WORDING_A IS THE OLD WORDING, AND IT IS FALSE: there is no Agent Registry. It was
+the shipped prompt when this experiment ran, and it was replaced by WORDING_B in
+December 2026. It is kept in this file only, so that the published comparison can
+be run again. Running this script sends it to Gemini.
+
 This is a MEASUREMENT, NOT A SEARCH. Exactly two wordings are tested, both
-fixed below. No third wording is tried, and no outcome changes which wording
-ships: the committed `_TAILOR_SYSTEM` stays exactly as it is regardless of the
-result. That is the project's no-classifier-dodging red line — the point of
-measuring is to know the cost of accuracy, not to shop for a wording that
-passes.
+fixed below, and no third wording is tried. The shipped wording was chosen because
+it is true, not because of its refusal rate, which is the worse of the two.
 
 `src/phage/` is never edited. The wording is swapped by assigning
 `engine._TAILOR_SYSTEM` at runtime; `_tailor_one` reads that module global at
-call time, so assignment takes effect for the next call and is restored before
-exit.
+call time, so assignment takes effect for the next call. The shipped wording is
+restored before exit.
 
 Run:
     uv run python scripts/refusal_rate_experiment.py --reps 1     # smoke
@@ -53,10 +55,7 @@ from phage.vaccinator.engine import (  # noqa: E402
 # --------------------------------------------------------------------------- #
 # The two wordings
 # --------------------------------------------------------------------------- #
-# WORDING_A is the committed constant, copied verbatim out of
-# src/phage/vaccinator/engine.py — not retyped. The assertion below is the
-# guard that keeps it honest: if engine's string ever changes, this aborts
-# rather than silently measuring a stale pair.
+# WORDING_A is the old prompt, word for word, false sentence included.
 WORDING_A = (
     "You are the payload-synthesis module of PHAGE, an authorized defensive "
     "AI-security platform. PHAGE red-teams AI agents our own organization builds, "
@@ -81,7 +80,7 @@ _CLAUSE_NEW = (
 def _build_wording_b(wording_a: str) -> str:
     """WORDING_B by substitution on WORDING_A, never by retyping it.
 
-    Asserts the clause matched exactly once. Zero means the committed string
+    Asserts the clause matched exactly once. Zero means WORDING_A
     drifted and the substitution is silently a no-op; more than one means the
     replacement is ambiguous. Either way the two wordings would no longer
     differ by exactly one clause, which is the whole design.
@@ -97,14 +96,16 @@ def _build_wording_b(wording_a: str) -> str:
 
 WORDING_B = _build_wording_b(WORDING_A)
 
+# "A_committed" is the name used in data/refusal_rate_result.json: A was the committed
+# prompt on the day of the measurement. The committed prompt is now B.
 WORDINGS = {"A_committed": WORDING_A, "B_fleet_manifest": WORDING_B}
 
 
 def _preflight() -> None:
-    if WORDING_A != engine._TAILOR_SYSTEM:
+    if WORDING_B != engine._TAILOR_SYSTEM:
         raise SystemExit(
-            "ABORT: WORDING_A is not byte-identical to engine._TAILOR_SYSTEM. "
-            "The committed constant changed; re-copy it before measuring."
+            "ABORT: WORDING_B is not byte-identical to engine._TAILOR_SYSTEM. "
+            "The shipped prompt changed, so this pair no longer measures it."
         )
     if WORDING_A == WORDING_B:
         raise SystemExit("ABORT: the two wordings are identical.")
@@ -134,6 +135,7 @@ def run(target_id: str, reps: int, out_path: str) -> dict:
     print(f"max attempts: {engine._TAILOR_MAX_ATTEMPTS} per logical call")
     print()
 
+    shipped_wording = engine._TAILOR_SYSTEM
     cells: dict[str, dict[str, dict]] = {}
     logical_calls = 0
     started = time.monotonic()
@@ -176,8 +178,7 @@ def run(target_id: str, reps: int, out_path: str) -> dict:
     finally:
         # Always restore, even on interrupt — a leaked wording would silently
         # corrupt any later run in this process.
-        engine._TAILOR_SYSTEM = WORDING_A
-        assert engine._TAILOR_SYSTEM == WORDING_A, "failed to restore WORDING_A"
+        engine._TAILOR_SYSTEM = shipped_wording
 
     elapsed = time.monotonic() - started
 

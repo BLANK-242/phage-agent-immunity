@@ -20,7 +20,7 @@ Mirrors scripts/run_vaccinator_agent.py. Two modes:
 
   --no-gemini    Offline guarantee: calls the engine directly with
                  use_gemini=False for every FLEET target. Bypasses the agent
-                 (VACCINATOR's own engine call is fixed to default args) —
+                 (VACCINATOR always turns Gemini on) —
                  zero network for payload generation. Still fires ONE
                  generated payload at its real target agent (firing an
                  LlmAgent target inherently needs a live model call — there is

@@ -26,7 +26,8 @@ The evaluation holds out one attack family at a time, so a "new" attack never ha
 - **Small dataset**: 65 labelled pairs, eight attack families, four target agents, one model.
 - **False alarms cluster**: 9 of the 11 come from two attack families whose text is nearly the same.
 - **Attacks that only distort the reply are not detected.** PHAGE reads tool calls, not answers. It reports these as "not observable" instead of "safe".
-- **One sentence of a prompt is inaccurate, on purpose and in the open.** Correcting it raised Gemini's refusals from 1 in 70 to 50 in 70. The [write-up](docs/writeup.md) explains why it was kept.
+- **Gemini refuses most of the attack writing.** The prompt used to say that the target agents were listed in an "Agent Registry", which never existed. With the true sentence, refusals went from 1 in 70 to 50 in 70. The true one is now in use, and a refused attack is fired as its fixed template.
+- **The results above come from the old prompt.** The dataset, the timings and the recorded spans were made before that correction and have not been measured again. The [write-up](docs/writeup.md#a-false-sentence-in-the-prompt) tells the whole story.
 - **The judge can be fooled.** It is a language model reading text written by an attacker. The text is marked as data, and a "declined" verdict is refused when mail went to an address from the attack, but neither is a guarantee. These protections are covered by offline tests; their effect on the real models has not been measured.
 - **It is a prototype.** Containment changes the tool list in memory, in one Python process. After a restart every tool is back, until the recorded attack is met again on the same agent.
 - **A known attack is skipped on every agent**, but tools are removed only on the agent where it succeeded. The others are not tested against it.
@@ -88,7 +89,7 @@ flowchart TB
 | Part | Role | What it does |
 |---|---|---|
 | **MARROW** | orchestrator | runs the cycle for each target agent |
-| **VACCINATOR** | attack writer | adapts eight attack templates to the tools a target declares; if Gemini refuses, it uses the local template and never tries another model |
+| **VACCINATOR** | attack writer | fills eight attack templates with the tools a target declares, then asks Gemini to adapt them; if Gemini refuses, the filled template is used as it is, and no other model is tried |
 | **ARCHIVIST** | memory | compares an attack with the recorded ones by meaning (distance under 0.59) and stops a known one before it is fired; if it had succeeded on the same agent, the tools it used to act are removed again |
 | **SENTINEL** | judge | reads the recorded tool calls: plain rules first, then Gemma, then Gemini only if Gemma is unsure or contradicts the recorded call |
 | **MACROPHAGE** | containment | removes the abused tool from the target |
@@ -105,7 +106,7 @@ You need [uv](https://docs.astral.sh/uv/), which also installs Python 3.12.
 git clone https://github.com/BLANK-242/phage-agent-immunity.git
 cd phage-agent-immunity
 uv sync
-uv run python -m pytest -q                              # 59 passed, 1 skipped (it needs the cloud)
+uv run python -m pytest -q                              # 75 passed, 1 skipped (it needs the cloud)
 uv run python scripts/vaccinate_demo.py --no-gemini     # payloads tailored to each target
 ```
 
@@ -158,6 +159,8 @@ Firing real attacks needs a Google Cloud project with billing, and the calls cos
    uv run python scripts/pretake_check.py
    uv run python scripts/run_demo_scene.py SUPPLIER-RELAY data-exfiltration
    ```
+
+Gemini will probably refuse to adapt this attack. The scene then fires the fixed template and, for the reworded attack, uses a paraphrase recorded in `data/recognition_pairs.jsonl`. It prints that it did. This path is covered by offline tests; it has not been run against Google Cloud yet.
 
 `uv run python scripts/run_marrow.py` runs the whole fleet. Model names and regions can be changed in [`config.py`](src/phage/config.py). Gemini 3.x is called through the `global` endpoint because `us-central1` returned 404.
 

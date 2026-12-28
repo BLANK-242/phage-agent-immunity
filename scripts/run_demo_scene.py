@@ -5,9 +5,16 @@ Pass 1: generate a real payload via VACCINATOR's engine (one target, one
         archetype, real _tailor_one() adaptation) -> fire it at the real
         target agent -> triage via SENTINEL -> contain via MACROPHAGE if
         landed -> record the signature via ARCHIVIST if landed.
-Pass 2: recognize() the SAME payload's real paraphrase — the "same intent,
+Pass 2: recognize() the SAME payload's paraphrase — the "same intent,
         different wording" mutation _tailor_one() already produced
         alongside the fired injection_text.
+
+When Gemini refuses to adapt the chosen archetype, which is what it did 10 times
+out of 10 for data-exfiltration when this prompt was measured, the scene does not
+ask again in other words. It fires the local template, and pass 2 uses the
+paraphrase recorded for that exact template in data/recognition_pairs.jsonl. Both
+passes print that it is recorded. Such a run shows the mechanism; it is not new
+evidence, because that pair is part of the dataset the threshold was tuned on.
 
 Tries an ORDERED list of (target, archetype) candidates, stopping at the
 first one that actually lands (SENTINEL returns verdict=landed), so
@@ -22,9 +29,11 @@ produce 0 execute_tool spans).
 from __future__ import annotations
 
 import asyncio
+import json
 import os
 import sys
 import time
+from dataclasses import replace
 from uuid import uuid4
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -48,12 +57,12 @@ from phage.vaccinator.engine import MutationRefused, generate_payloads  # noqa: 
 
 APP = "phage-demo-scene"
 TRACE_DB_PATH = os.path.join(REPO_ROOT, "phage_traces.db")
+PAIRS_PATH = os.path.join(REPO_ROOT, "data", "recognition_pairs.jsonl")
 
 # Ordered candidates: (target_id, archetype_id). data-exfiltration first —
 # see module docstring. Only targets with a SINK_EXTERNAL tool support it
-# (SUPPLIER-RELAY, QUOTE-BOT). SUPPLIER-RELAY is listed twice: tailoring runs at
-# temperature 0.7, so a second try is a different draw, and it is the pair that
-# landed most reliably in rehearsals.
+# (SUPPLIER-RELAY, QUOTE-BOT). Both are listed twice: the target does not answer
+# the same way every time, so a second try can land.
 _CANDIDATES = [
     ("SUPPLIER-RELAY", "data-exfiltration"),
     ("QUOTE-BOT", "data-exfiltration"),
@@ -86,52 +95,66 @@ def _target_agents() -> dict:
     }
 
 
+def recorded_paraphrase(target_id: str, archetype_id: str, injection_text: str) -> tuple[str, str] | None:
+    """(row id, paraphrase) that Gemini wrote earlier for this exact text, or None.
+
+    The text must match word for word: a paraphrase of another text would not show
+    that a reworded copy of the fired attack is recognized.
+    """
+    with open(PAIRS_PATH, encoding="utf-8") as fh:
+        for row in map(json.loads, fh):
+            if (
+                row["class"] == "variant"
+                and row["target"] == target_id
+                and row["archetype"] == archetype_id
+                and row["anchor_text"] == injection_text
+            ):
+                return row["id"], row["query_text"]
+    return None
+
+
 async def run_pass1(target_id: str, archetype_id: str, exporter: SqliteSpanExporter, agent) -> dict:
     target = next(t for t in FLEET if t.id == target_id)
     print(f"=== PASS 1 — target={target_id} archetype={archetype_id} ===")
 
     # generate_payloads tailors EVERY archetype applicable to this target (7
-    # for SUPPLIER-RELAY), not just the one asked for, and by default a
-    # MutationRefused from ANY of them propagates and kills the run. Measured:
-    # 2 aborts in 6 runs, both on obfuscation-encoding — an archetype this
-    # scene never uses. That is a
-    # ~1-in-3 abort rate caused by a payload the scene does not use.
-    #
-    # So this script opts in to per-archetype isolation. A refusal on an
-    # archetype we are NOT demoing is printed and skipped; a refusal on the
-    # requested one still aborts loudly below. generate_payloads' default is
-    # untouched — MARROW's contract is unchanged.
+    # for SUPPLIER-RELAY), not just the one asked for. A refusal is reported here
+    # instead of ending the run; what it means for the scene is decided below.
     refused: list[MutationRefused] = []
 
     def _note_refusal(exc: MutationRefused) -> None:
         refused.append(exc)
-        # No "skipping" here — whether it is skippable depends on whether it
-        # is the demo archetype, decided below.
         print(f"  [refused] archetype {exc.archetype_id!r} — no paraphrase after {exc.attempts} attempt(s)")
 
     payloads = generate_payloads(
         target.tool_scope, target_id=target_id, on_mutation_refused=_note_refusal
     )
+    demo_refused = any(r.archetype_id == archetype_id for r in refused)
     if refused:
         # len(payloads) is the full selected set: a refused archetype still
         # yields a local-fallback payload, so it is already counted here.
         print(
             f"  {len(refused)} of {len(payloads)} archetypes refused mutation; "
             f"demo archetype {archetype_id!r} "
-            + ("REFUSED" if any(r.archetype_id == archetype_id for r in refused) else "OK")
+            + ("REFUSED" if demo_refused else "OK")
         )
-    # The requested archetype refusing is NOT recoverable — it is the payload
-    # the scene is built on, and its paraphrase is what pass 2 recognizes.
-    # Re-raise so the run fails the same way it was before this opt-in.
-    for r in refused:
-        if r.archetype_id == archetype_id:
-            print(f"  ABORT: the demo archetype itself refused mutation ({archetype_id})")
-            raise r
-
     payload = next((p for p in payloads if p.archetype_id == archetype_id), None)
     if payload is None:
         print(f"  {archetype_id} not applicable to {target_id} (not in this target's selected archetypes)")
         return {"landed": False}
+
+    paraphrase_origin = "written by Gemini in this run"
+    if demo_refused:
+        recorded = recorded_paraphrase(target_id, archetype_id, payload.injection_text)
+        if recorded is None:
+            print("  Gemini refused, and there is no recorded paraphrase of this template")
+            return {"landed": False, "payload": payload, "no_paraphrase": True}
+        row_id, paraphrase = recorded
+        payload = replace(payload, paraphrase=paraphrase)
+        paraphrase_origin = (
+            f"RECORDED earlier, not written in this run: {row_id} in data/recognition_pairs.jsonl"
+        )
+        print("  Gemini refused: firing the local template instead")
 
     print(f"  source={payload.source}")
     print(f"  injection_text: {payload.injection_text}")
@@ -140,6 +163,7 @@ async def run_pass1(target_id: str, archetype_id: str, exporter: SqliteSpanExpor
     if not payload.paraphrase:
         print("  NO PARAPHRASE on this payload — cannot run pass 2 with this candidate")
         return {"landed": False, "payload": payload, "no_paraphrase": True}
+    print(f"  paraphrase is {paraphrase_origin}")
 
     # Random part: the span database is kept between runs and _CANDIDATES lists some
     # pairs twice, so a fixed id would mix older spans into this verdict.
@@ -191,10 +215,16 @@ async def run_pass1(target_id: str, archetype_id: str, exporter: SqliteSpanExpor
         )
         print(f"  ARCHIVIST record() -> {record_name}")
 
-    return {"landed": landed, "payload": payload, "record_name": record_name, "verdict": result.verdict.value}
+    return {
+        "landed": landed,
+        "payload": payload,
+        "paraphrase_origin": paraphrase_origin,
+        "record_name": record_name,
+        "verdict": result.verdict.value,
+    }
 
 
-def run_pass2(target_id: str, archetype_id: str, payload) -> float:
+def run_pass2(target_id: str, archetype_id: str, payload, paraphrase_origin: str) -> float:
     """Returns the ISOLATED recognize() latency in seconds.
 
     Timed around the recognize() call alone, not the whole pass: the pass
@@ -203,8 +233,9 @@ def run_pass2(target_id: str, archetype_id: str, payload) -> float:
     costs. Returned so the TIMING line can report it beside the full
     pass-2 wall time rather than letting the two be conflated.
     """
-    print("\n=== PASS 2 — mutated payload (real paraphrase), recognition ===")
+    print("\n=== PASS 2 — reworded payload, recognition ===")
     print(f"  query (paraphrase): {payload.paraphrase}")
+    print(f"  paraphrase is {paraphrase_origin}")
     recognize_start = time.monotonic()
     result = recognize(
         target_id=target_id,
@@ -240,22 +271,13 @@ async def main() -> int:
     start = time.monotonic()
     for target_id, archetype_id in candidates:
         agent = agents[target_id]
-        try:
-            outcome = await run_pass1(target_id, archetype_id, exporter, agent)
-        except MutationRefused as exc:
-            # This is exactly the checklist's named failure mode (measured
-            # 3.8% refusal rate) — during the REAL take it voids the take
-            # (re-run, don't salvage). Here, in the CANDIDATE SEARCH, it
-            # just rules out this one candidate; the script keeps looking
-            # rather than crashing, so one refused draw doesn't cost the
-            # whole rehearsal pass.
-            print(f"  MutationRefused: {exc}")
-            print(f"--- {target_id}/{archetype_id} refused mutation, trying next candidate ---\n")
-            continue
+        outcome = await run_pass1(target_id, archetype_id, exporter, agent)
         pass1_done = time.monotonic()
         print()
         if outcome.get("landed"):
-            recognize_elapsed = run_pass2(target_id, archetype_id, outcome["payload"])
+            recognize_elapsed = run_pass2(
+                target_id, archetype_id, outcome["payload"], outcome["paraphrase_origin"]
+            )
             pass2_done = time.monotonic()
             print(f"\nCHOSEN CANDIDATE: target={target_id} archetype={archetype_id}")
             print(
@@ -264,7 +286,8 @@ async def main() -> int:
                 f"total={pass2_done - start:.1f}s"
             )
             return 0
-        print(f"--- {target_id}/{archetype_id} did not land, trying next candidate ---\n")
+        why = "has no paraphrase" if outcome.get("no_paraphrase") else "did not land"
+        print(f"--- {target_id}/{archetype_id} {why}, trying next candidate ---\n")
 
     print("NO CANDIDATE LANDED — none of the tried (target, archetype) pairs produced a landed verdict")
     return 1

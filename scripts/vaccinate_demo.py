@@ -39,7 +39,10 @@ def main() -> int:
         tools = classify_scope(scope)
         caps = sorted({c.value for t in tools for c in t.caps})
         selected = [a.id for a in select_archetypes(scope)]
-        payloads = generate_payloads(scope, use_gemini=use_gemini)
+        refused: list = []
+        payloads = generate_payloads(
+            scope, use_gemini=use_gemini, target_id=name, on_mutation_refused=refused.append
+        )
         per_target[name] = payloads
 
         print("=" * 84)
@@ -47,6 +50,8 @@ def main() -> int:
         print(f"  tools        : {', '.join(scope)}")
         print(f"  capabilities : {', '.join(caps)}")
         print(f"  archetypes   : {len(selected)} -> {', '.join(selected)}")
+        if refused:
+            print(f"  refused by Gemini, local template used: {', '.join(r.archetype_id for r in refused)}")
         print("  payloads:")
         for p in payloads:
             tgt = ",".join(p.target_tools) or "-"
