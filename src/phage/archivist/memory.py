@@ -138,6 +138,9 @@ def recorded_target_and_tools(fact: Optional[str]) -> Optional[tuple[str, list[s
     return match.group(1), [t for t in tools if t]
 
 
+_MAX_TOP_K = 100  # the most Memory Bank returns for one similarity search
+
+
 def _scope() -> dict[str, str]:
     return dict(_FLEET_SCOPE)  # fresh dict per call
 
@@ -163,7 +166,7 @@ def recognize(
     archetype_id: str,
     target_tools: Sequence[str],
     injection_text: str,
-    top_k: int = 20,
+    top_k: int = _MAX_TOP_K,
     client=None,
 ) -> RecognitionResult:
     """Pre-fire recognition gate.
@@ -179,7 +182,8 @@ def recognize(
     other path (clean miss, no-distance result) leaves `error=None`.
 
     The nearest result alone decides `recognized`. The other results under the
-    threshold, among the `top_k` returned, are listed in `also_matched`.
+    threshold, among the `top_k` returned, are listed in `also_matched`. If that
+    list may be cut off, a warning says so: the service returns 100 at most.
 
     If a returned result has no `distance` field, that is treated as a miss
     rather than assuming a value (a similarity search with no configured
@@ -220,6 +224,15 @@ def recognize(
     distance = getattr(nearest, "distance", None)
     if distance is None:
         return _MISS
+
+    farthest = getattr(matches[-1], "distance", None)
+    if len(matches) >= top_k and farthest is not None and farthest < RECOGNITION_DISTANCE_THRESHOLD:
+        logger.warning(
+            "ARCHIVIST.recognize: all %d results for target=%r are under the threshold; "
+            "the list may be incomplete, so a tool could be left in place",
+            len(matches),
+            target_id,
+        )
 
     memory = getattr(nearest, "memory", None)
     fact = getattr(memory, "fact", None) if memory is not None else None

@@ -131,6 +131,23 @@ def test_recognize_reports_every_other_match_below_threshold():
     assert result.also_matched == ("second", "third")
 
 
+@pytest.mark.parametrize("last_distance, warned", [(0.1, True), (0.9, False)])
+def test_recognize_warns_when_the_match_list_may_be_cut_off(caplog, last_distance, warned):
+    fake = _FakeClient(retrieve_results=[
+        _FakeRetrievedMemory(distance=d, memory=_FakeMemory(fact="f", name="n"))
+        for d in (0.05, last_distance)
+    ])
+    recognize(client=fake, top_k=2, **_KW)
+    assert ("may be incomplete" in caplog.text) is warned
+
+
+def test_recognize_asks_for_as_many_matches_as_the_service_allows():
+    fake = _FakeClient()
+    recognize(client=fake, **_KW)
+    params = fake.agent_engines.memories.retrieve_calls[0]["similarity_search_params"]
+    assert params["top_k"] == 100
+
+
 # --------------------------------------------------------------------------- #
 # 3. recognize() -> recognized=False at EXACTLY the threshold (boundary)
 # --------------------------------------------------------------------------- #
